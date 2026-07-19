@@ -372,13 +372,15 @@ begin
   if FSock.Socket = INVALID_SOCKET then
     Result := InternalDoConnect(needssl)
   else
+  begin
     if FSock.LastError <> 0 then
       FSock.PreferIP4 := True; //fallback to IPv4
     if (FAliveHost <> FTargetHost) or (FAlivePort <> FTargetPort)
-      or FSock.CanRead(0) then
+      or (FSock.SSL.SSLEnabled <> needssl) or FSock.CanRead(0) then
       Result := InternalDoConnect(needssl)
     else
       Result := True;
+  end;
 end;
 
 function THTTPSend.HTTPMethod(const Method, URL: string): Boolean;
