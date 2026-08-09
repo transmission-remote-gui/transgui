@@ -758,7 +758,7 @@ type
     procedure SaveColumns(LV: TVarGrid; const AName: string; FullInfo: boolean = True);
     procedure LoadColumns(LV: TVarGrid; const AName: string; FullInfo: boolean = True);
     function GetTorrentError(t: TJSONObject; Status: integer): string;
-    function SecondsToString(j: integer): string;
+    function SecondsToString(j: Int64): string;
     function DoAddTorrent(const FileName: Utf8String; IsWatchTorrent: boolean): boolean;
     procedure UpdateTray;
     procedure HideApp;
@@ -975,7 +975,7 @@ uses
   begin
     Result := Key;
     if Odd(Result) then
-      Result := Result * 3;
+      Result := Integer(Int64(Result) * 3);
     end;
 
   function TMyHashMap.DefaultKeysEqual(const A, B: Integer): Boolean;
@@ -1749,6 +1749,7 @@ end;
 procedure TMainForm.FormCreate(Sender: TObject);
 var
   ws: TWindowState;
+  WatchIntervalMs: double;
   i, j: integer;
   M: TMonitor;
   R: TRect;
@@ -1948,7 +1949,9 @@ begin
             begin
                 FWatchLocalFolder := AppendPathDelim(FWatchLocalFolder);
                 FWatchDestinationFolder := Ini.ReadString('Interface','WatchDestinationFolder','');
-                LocalWatchTimer.Interval:=trunc(Ini.ReadFloat('Interface','WatchInterval',1)*60000);
+                WatchIntervalMs:=Ini.ReadFloat('Interface','WatchInterval',1)*60000;
+                if (WatchIntervalMs >= 0) and (WatchIntervalMs < High(Integer) + 1.0) then
+                  LocalWatchTimer.Interval:=Trunc(WatchIntervalMs);
                 LocalWatchTimer.Enabled := true;
             end;
   acFolderGrouping.Checked:=Ini.ReadBool('Interface', 'FolderGrouping', True);
@@ -3413,6 +3416,12 @@ begin
   DoRefresh(True);
 end;
 
+function DownloadETA(BytesLeft, Speed: double): integer;
+begin
+  // MaxInt indicates an unknown ETA in both the grid and the details pane.
+  Result:=Round(EnsureRange(BytesLeft/Speed, -1, MaxInt));
+end;
+
 function TMainForm.EtaToString(ETA: integer): string;
 const
   r1 = 60;
@@ -3421,7 +3430,7 @@ const
   r4 = 60*60;
 
 begin
-  if (ETA < 0) or (ETA = MaxInt) then
+  if (ETA < 0) or (ETA > MaxInt - r4 div 2) then
     Result:=''
   else begin
     if ETA > 2*60*60 then  // > 5 hours - round to 1 hour
@@ -3503,10 +3512,14 @@ end;
 function HumanReadableTime(ANow,AThen: TDateTime): string;
 var
   Years, Months, Days, Hours, Minutes, Seconds, Discard: Word;
+  Earlier, Later: TDateTime;
 begin
   Try
-    PeriodBetween(ANow,AThen,Years,Months,Days);
-    if Sign(Anow-Athen)*CompareTime(Anow,Athen) < 0 then Dec(Days);
+    Earlier:=Min(ANow, AThen);
+    Later:=Max(ANow, AThen);
+    if CompareTime(Later, Earlier) < 0 then
+      Later:=Later - 1;
+    PeriodBetween(Later, Earlier, Years, Months, Days);
     DecodeDateTime(Sign(Anow-Athen)*(Anow-AThen),discard,Discard,Discard,Hours,Minutes,Seconds,Discard);
     if Years > 0 then begin
       Result := Format(sYears,[Years]) + ' ' + Format(sMonths,[Months]);
@@ -6133,7 +6146,7 @@ begin
     Result:=UTF8Encode(gerr);
 end;
 
-function TMainForm.SecondsToString(j: integer): string;
+function TMainForm.SecondsToString(j: Int64): string;
 begin
   if j < 60 then
     Result:=Format(sSecs, [j])
@@ -6458,7 +6471,7 @@ begin
       else begin
         f:=FTorrents[idxDownSpeed, row];
         if f > 0 then
-          FTorrents[idxETA, row]:=Round(t.Floats['leftUntilDone']/f);
+          FTorrents[idxETA, row]:=DownloadETA(t.Floats['leftUntilDone'], f);
       end;
     GetTorrentValue(idxDownloaded, 'downloadedEver', vtExtended);
     GetTorrentValue(idxUploaded, 'uploadedEver', vtExtended);
@@ -7064,6 +7077,7 @@ end;
 procedure TMainForm.FillGeneralInfo(t: TJSONObject);
 var
   i, j, idx: integer;
+  HashFails: Int64;
   s: string;
   tr: string;
   f: double;
@@ -7099,7 +7113,7 @@ begin
   i:=t.Integers['eta'];
   f:=gTorrents.Items[idxDownSpeed, idx];
   if f > 0 then
-    i:=Round(t.Floats['leftUntilDone']/f);
+    i:=DownloadETA(t.Floats['leftUntilDone'], f);
   //txRemaining.Caption:=EtaToString(i);
   txRemaining.Caption:=EtaToString(i)+' ('+GetHumanSize(t.Floats['leftUntilDone'])+')';
   txDownloaded.Caption:=GetHumanSize(t.Floats['downloadedEver']);
@@ -7107,10 +7121,10 @@ begin
 
   f:=t.Floats['pieceSize'];
   if f > 0 then
-    i:=Round(t.Floats['corruptEver']/f)
+    HashFails:=Round(t.Floats['corruptEver']/f)
   else
-    i:=0;
-  txWasted.Caption:=Format(sHashfails, [GetHumanSize(t.Floats['corruptEver']), i]);
+    HashFails:=0;
+  txWasted.Caption:=Format(sHashfails, [GetHumanSize(t.Floats['corruptEver']), HashFails]);
   s:=GetHumanSize(gTorrents.Items[idxDownSpeed, idx], 1)+sPerSecond;
   if t.IndexOfName('secondsDownloading') >= 0 then begin
     f:=t.Integers['secondsDownloading'];

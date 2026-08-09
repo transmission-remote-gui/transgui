@@ -39,6 +39,7 @@ type
   );
 
   TGeoIPDBTypes = (
+    GEOIP_UNKNOWN_EDITION     = 0,
     GEOIP_COUNTRY_EDITION     = 1,
     GEOIP_CITY_EDITION_REV1   = 2,
     GEOIP_REGION_EDITION_REV1 = 3,
@@ -247,9 +248,10 @@ begin
     Result := GEOIP_ERROR_DBTYPE;
     Exit;
   end;
-  ret := SeekRecord(IPNum) - COUNTRY_BEGIN;
-  if ret > 0 then
+  ret := SeekRecord(IPNum);
+  if (ret > COUNTRY_BEGIN) and (ret <= COUNTRY_BEGIN + High(CountryCodes)) then
   begin
+    Dec(ret, COUNTRY_BEGIN);
     GeoIPCountry.CountryCode := CountryCodes[ret];
     GeoIPCountry.CountryName := CountryNames[ret];
     Result := GEOIP_SUCCESS;
@@ -458,6 +460,7 @@ end;
 procedure TGeoIP.InitDBFile;
 var
   i,j: Integer;
+  Edition: Byte;
   delim: array[0..2] of Byte;
   buf: array[0..SEGMENT_RECORD_LENGTH-1] of Byte;
 begin
@@ -470,12 +473,17 @@ begin
     FInputFile.Read(delim, 3);
     if (delim[0] = 255) and (delim[1] = 255) and (delim[2] = 255) then
     begin
-      FInputFile.Read(FDatabaseType, 1);
-      if Byte(FDatabaseType) >= 106 then
+      if FInputFile.Read(Edition, 1) <> 1 then
+        Break;
+      if Edition >= 106 then
       begin
         // Backward compatibility with databases from April 2003 and earlier
-        Dec(FDatabaseType, 105);
+        Dec(Edition, 105);
       end;
+      if Edition > Ord(High(TGeoIPDBTypes)) then
+        FDatabaseType := GEOIP_UNKNOWN_EDITION
+      else
+        FDatabaseType := TGeoIPDBTypes(Edition);
       if FDatabaseType = GEOIP_REGION_EDITION_REV0 then
       begin
         // Region Edition, pre June 2003
