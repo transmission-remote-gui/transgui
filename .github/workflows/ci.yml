@@ -274,8 +274,14 @@ jobs:
           keep_installers: '1'
         run: |
           set -euo pipefail
+          HOMEBREW_NO_INSTALL_UPGRADE=1 brew install openssl@3
           cd setup/macosx
           ./install_deps.sh
+
+      - name: Verify OpenSSL loading
+        run: |
+          set -euo pipefail
+          ./setup/macosx/tests/verify_openssl_loader.sh "$(brew --prefix openssl@3)"
 
       - name: Build DMG
         run: |

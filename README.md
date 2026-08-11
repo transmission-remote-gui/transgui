@@ -95,17 +95,27 @@ Run `choco install transgui` to install the latest version of Transmission Remot
 
 #### Without a package manager
 
-This method requires no additional prerequisites or dependencies:
-
 1. Download the disk image from the release page.
 2. Open the image file to mount the image.
 3. Directly run the application or drag the app icon to your disk / Applications folder.
 
+The following OpenSSL instructions apply to disk images built from this source tree, not to the 5.18.0 release.
+
+The disk image does not bundle OpenSSL. HTTPS features, including RPC connections, update checks and downloads, require a compatible OpenSSL installation. Transmission Remote GUI prefers OpenSSL 3 and falls back to OpenSSL 1.1 for compatibility.
+
+The current disk image contains an x86_64 application. On Apple Silicon, you need Rosetta 2 to run it and an x86_64 or universal build of OpenSSL for HTTPS. Native Homebrew installs arm64 libraries that this application cannot load.
+
+- Homebrew on Intel Macs: `brew install openssl@3`
+- Apple Silicon with Intel Homebrew installed under `/usr/local`: `arch -x86_64 /usr/local/bin/brew install openssl@3`
+- MacPorts: `sudo port install openssl3` on Intel or `sudo port install openssl3 +universal` on Apple Silicon.
+
+Automatic discovery checks only the standard Homebrew prefixes (`/usr/local` and `/opt/homebrew`) and the standard MacPorts prefix (`/opt/local`). If loading fails, the error lists only the first pair tried, so MacPorts users may see Homebrew paths.
+
+OpenSSL 3 cannot read RC2-encrypted PKCS#12 files (`.pfx` or `.p12`) by default. If you use one for client authentication, keep the original and re-export the certificate and private key to a new password-protected PKCS#12 file using AES-256 and PBKDF2.
+
 #### Homebrew
 
-You need to have [Homebrew](https://brew.sh/) installed. Execute this command to install Transmission Remote GUI:
-
-- `brew install --cask transmission-remote-gui`
+The [Homebrew cask](https://formulae.brew.sh/cask/transmission-remote-gui) is currently disabled because the disk image failed Homebrew's Gatekeeper check. It still points to version 5.18.0, so it cannot install a build with the OpenSSL loading behavior described above.
 
 ## Command line parameters
 
