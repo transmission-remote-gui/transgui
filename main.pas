@@ -38,7 +38,7 @@ uses
   {$ifdef windows}
   windows, ShellApi,
   {$else}
-  lclintf,
+  BaseUnix, Unix, lclintf,
   {$endif windows}
   Graphics, Dialogs, ComCtrls, Menus, ActnList, LCLVersion,
   httpsend, StdCtrls, fpjson, jsonparser, ExtCtrls, rpc, syncobjs, variants, varlist, IpResolver,
@@ -680,6 +680,9 @@ type
     function CorrectPath (path: string): string; // PETROV
   private
     FStarted: boolean;
+    FIPCTimer: TTimer;
+    FIPCReady: boolean;
+    FKeepVisible: boolean;
     FTorrents: TVarList;
     FFiles: TVarList;
     FTrackers: TStringList;
@@ -800,6 +803,7 @@ type
     function FixSeparators(const p: string): string;
     function MapRemoteToLocal(const RemotePath: string): string;
     procedure CheckAddTorrents;
+    procedure IPCTimerTimer(Sender: TObject);
     procedure CheckClipboardLink;
     procedure CenterDetailsWait;
     procedure SetInfoPaneHeight(AHeight: integer);
@@ -836,6 +840,7 @@ end;
 function ExcludeInvalidChar (path: string): string; // PETROV
 function GetBiDi: TBiDiMode;
 function CheckAppParams: boolean;
+procedure ShowStartupError;
 procedure LoadTranslation;
 function GetHumanSize(sz: double; RoundTo: integer = 0; const EmptyStr: string = '-'): string;
 function PriorityToStr(p: integer; var ImageIndex: integer): string;
@@ -1175,7 +1180,10 @@ end;
 
 var
   FIPCFileName: string;
+  FIPCLockFileName: string;
   FRunFileName: string;
+  FInstanceLock: System.THandle = feInvalidHandle;
+  FStartupError: string;
 
 function IsProtocolSupported(const url: string): boolean;
 const
@@ -1233,31 +1241,250 @@ begin
   Result:=True;
 end;
 
+const
+  IPCMaxSize = 16 * 1024 * 1024;
+  IPCLockTimeout = 3000;
+
+function AbsolutePath(const FileName: string): string;
+begin
+{$ifdef windows}
+  Result:=LazFileUtils.ExpandFileNameUTF8(FileName);
+{$else}
+  // Do not collapse ".." through a symbolic link.
+  if LazFileUtils.FilenameIsAbsolute(FileName) then
+    Result:=FileName
+  else
+    Result:=LazFileUtils.AppendPathDelim(GetCurrentDirUTF8) + FileName;
+{$endif windows}
+end;
+
+function OpenIPCFile(const FileName: string; CreateIfMissing: boolean;
+  out Busy: boolean): System.THandle;
+{$ifdef windows}
+const
+  OpenReparsePoint = $00200000;
+var
+  Disposition: DWORD;
+  Info: TByHandleFileInformation;
+begin
+  if CreateIfMissing then
+    Disposition:=OPEN_ALWAYS
+  else
+    Disposition:=OPEN_EXISTING;
+  Result:=CreateFileW(PWideChar(UTF8Decode(FileName)),
+    GENERIC_READ or GENERIC_WRITE, 0, nil, Disposition, OpenReparsePoint, 0);
+  Busy:=(Result = feInvalidHandle) and (GetLastError = ERROR_SHARING_VIOLATION);
+  if Result = feInvalidHandle then exit;
+  if not GetFileInformationByHandle(Result, Info) or
+    (Info.nNumberOfLinks <> 1) or
+    ((Info.dwFileAttributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then begin
+    FileClose(Result);
+    Result:=feInvalidHandle;
+  end;
+end;
+{$else}
+const
+  CloseOnExec = 1;
+var
+  Flags: cint;
+  Info: BaseUnix.Stat;
+begin
+  Busy:=False;
+  Flags:=O_RdWr or O_NonBlock {$if declared(O_NoFollow)}or O_NoFollow{$endif};
+  if CreateIfMissing then
+    Flags:=Flags or O_Creat;
+  Result:=fpOpen(PChar(LazUTF8.UTF8ToSys(FileName)), Flags, &600);
+  if Result = feInvalidHandle then exit;
+  // FileOpen can silently ignore locking errors on Unix.
+  if (fpFStat(Result, Info) = 0) and fpS_ISREG(Info.st_mode) and
+    (Info.st_nlink = 1) and (Info.st_uid = fpGetUID) and
+    (fpFcntl(Result, F_SetFd, CloseOnExec) = 0) then begin
+    if fpFlock(Result, LOCK_EX or LOCK_NB) = 0 then
+      exit;
+    Busy:=fpGetErrno = ESysEAGAIN;
+  end;
+  FileClose(Result);
+  Result:=feInvalidHandle;
+end;
+{$endif windows}
+
+function LockIPC(Timeout: QWord): System.THandle;
+var
+  Started: QWord;
+  Busy: boolean;
+begin
+  Started:=GetTickCount64;
+  repeat
+    Result:=OpenIPCFile(FIPCLockFileName, True, Busy);
+    if not Busy or (GetTickCount64 - Started >= Timeout) then
+      exit;
+    Sleep(20);
+  until False;
+end;
+
+function ReadQueue(h: System.THandle; out Data: RawByteString): boolean;
+var
+  Size: Int64;
+  n: integer;
+begin
+  Result:=False;
+  Size:=FileSeek(h, Int64(0), soFromEnd);
+  if (Size < 0) or (Size > IPCMaxSize) or
+    (FileSeek(h, Int64(0), soFromBeginning) <> 0) then exit;
+  SetLength(Data, Size);
+  if (Size > 0) and (FileRead(h, Data[1], Size) <> Size) then exit;
+  // A writer may have exited part way through the last record.
+  n:=Length(Data);
+  while (n > 0) and (Data[n] <> #10) do
+    Dec(n);
+  SetLength(Data, n);
+  Result:=True;
+end;
+
+function AppendQueue(const Requests: string): boolean;
+var
+  h: System.THandle;
+  Data: RawByteString;
+  Busy: boolean;
+begin
+  Result:=False;
+  h:=OpenIPCFile(FIPCFileName, True, Busy);
+  if h = feInvalidHandle then exit;
+  try
+    if not ReadQueue(h, Data) or (Length(Requests) > IPCMaxSize - Length(Data)) or
+      not FileTruncate(h, Length(Data)) or
+      (FileSeek(h, Int64(Length(Data)), soFromBeginning) <> Length(Data)) then exit;
+    Result:=FileWrite(h, Requests[1], Length(Requests)) = Length(Requests);
+    if not Result then
+      FileTruncate(h, Length(Data));
+  finally
+    FileClose(h);
+  end;
+end;
+
+function TorrentRequest(const Value: string): string;
+begin
+  Result:='';
+  if IsProtocolSupported(Value) then
+    Result:=Value
+  else if FileExistsUTF8(Value) then
+    Result:=AbsolutePath(Value);
+  if HasIPCRecordDelimiter(Result) then
+    Result:='';
+  if Result <> '' then
+    Result:=Result + LineEnding;
+end;
+
 procedure AddTorrentFile(const FileName: string);
 var
   h: System.THandle;
-  t: TDateTime;
-  s: string;
+  Request: string;
 begin
-  if HasIPCRecordDelimiter(FileName) then
-    exit;
-  if not IsProtocolSupported(FileName) and not FileExistsUTF8(FileName) then
-    exit;
-  t:=Now;
+  Request:=TorrentRequest(FileName);
+  if Request = '' then exit;
+  h:=LockIPC(IPCLockTimeout);
+  if h <> feInvalidHandle then
+  try
+    if AppendQueue(Request) then exit;
+  finally
+    FileClose(h);
+  end;
+  MessageDlg(Format(sUnableToExecute, [FileName]), mtError, [mbOK], 0);
+end;
+
+procedure ShowStartupError;
+begin
+  if FStartupError = '' then exit;
+  Application.Initialize;
+  MessageDlg(sErrorState + ': ' + FStartupError, mtError, [mbOK], 0);
+end;
+
+procedure FinishInstance;
+begin
+  if FInstanceLock = feInvalidHandle then exit;
+  DeleteFileUTF8(FRunFileName);
+  FileClose(FInstanceLock);
+  FInstanceLock:=feInvalidHandle;
+end;
+
+function StartInstance(const Requests: string): boolean;
+var
+  h, RunHandle: System.THandle;
+  Busy, Sent: boolean;
+  pid: SizeUInt;
+  Stamp: LongInt;
+  Started: QWord;
+begin
+  Result:=False;
+  Sent:=False;
+  Started:=GetTickCount64;
+  FStartupError:=FIPCLockFileName;
   repeat
-    if FileExistsUTF8(FIPCFileName) then
-      h:=FileOpenUTF8(FIPCFileName, fmOpenWrite or fmShareDenyRead or fmShareDenyWrite)
-    else
-      h:=FileCreateUTF8(FIPCFileName);
-    if h <> System.THandle(-1) then begin
-      s:=FileName + LineEnding;
-      FileSeek(h, 0, soFromEnd);
-      FileWrite(h, s[1], Length(s));
+    h:=LockIPC(IPCLockTimeout);
+    if h = feInvalidHandle then exit;
+    try
+      FStartupError:='';
+      if Sent and (Requests <> '') and not FileExistsUTF8(FIPCFileName) then exit;
+      if Sent and (Requests = '') and (FileSeek(h, 0, soFromEnd) = 0) then exit;
+
+      // Keep the lock separate from the legacy PID file: older versions
+      // can remove "run" even while a process is still alive.
+      FStartupError:=FRunFileName + '.lock';
+      FInstanceLock:=OpenIPCFile(FStartupError, True, Busy);
+      if FInstanceLock <> feInvalidHandle then begin
+        FStartupError:=FRunFileName;
+        RunHandle:=OpenIPCFile(FRunFileName, True, Busy);
+        if RunHandle = feInvalidHandle then begin
+          FileClose(FInstanceLock);
+          FInstanceLock:=feInvalidHandle;
+          exit;
+        end;
+        try
+          pid:=GetProcessID;
+          if (FileWrite(RunHandle, pid, SizeOf(pid)) <> SizeOf(pid)) or
+            not FileTruncate(RunHandle, SizeOf(pid)) then exit;
+        finally
+          FileClose(RunHandle);
+        end;
+
+        FStartupError:=FIPCFileName;
+        if not Sent then begin
+          Stamp:=FileAgeUTF8(FIPCFileName);
+          if (Stamp > 0) and (Now - FileDateToDateTime(Stamp) > 1/MinsPerDay)
+            and not DeleteFileUTF8(FIPCFileName) then exit;
+          if (Requests <> '') and not AppendQueue(Requests) then exit;
+        end;
+        FStartupError:='';
+        Result:=True;
+        exit;
+      end;
+      if not Busy then exit;
+      if not Sent then begin
+{$ifdef windows}
+        RunHandle:=FileOpenUTF8(FRunFileName, fmOpenRead or fmShareDenyNone);
+        if RunHandle <> feInvalidHandle then begin
+          if FileRead(RunHandle, pid, SizeOf(pid)) = SizeOf(pid) then
+            AllowSetForegroundWindow(pid);
+          FileClose(RunHandle);
+        end;
+{$endif windows}
+        FStartupError:=FIPCFileName;
+        if Requests <> '' then begin
+          if not AppendQueue(Requests) then exit;
+        end
+        else if not FileTruncate(h, 1) then exit;
+        Sent:=True;
+      end;
+      FStartupError:='';
+    finally
+      if not Result then
+        FinishInstance;
       FileClose(h);
-      break;
     end;
-    Sleep(20);
-  until Now - t >= 3/SecsPerDay;
+    // If the owner is exiting, take over the queued work without appending
+    // it again. Never revoke a live owner's lock on timeout.
+    Sleep(100);
+  until GetTickCount64 - Started >= IPCLockTimeout;
 end;
 
 procedure LoadTranslation;
@@ -1283,12 +1510,32 @@ begin
     Result:=ADefault;
 end;
 
+procedure LoadSettings;
+var
+  OldIni: TIniFileUtf8;
+begin
+  OldIni:=Ini;
+  Ini:=TIniFileUtf8.Create(FHomeDir + ChangeFileExt(ExtractFileName(ParamStrUTF8(0)), '.ini'));
+  Ini.CacheUpdates:=True;
+  OldIni.Free;
+
+  LoadTranslation;
+
+  GetBiDi;
+
+  SizeNames[1]:=sByte;
+  SizeNames[2]:=sKByte;
+  SizeNames[3]:=sMByte;
+  SizeNames[4]:=sGByte;
+  SizeNames[5]:=sTByte;
+
+  IntfScale:=ReadIntfScale(100);
+end;
+
 function CheckAppParams: boolean;
 var
   i: integer;
-  s: string;
-  h: System.THandle;
-  pid: SizeUInt;
+  Requests: string;
 {$ifdef linux}
   proc: TProcess;
   sr: TSearchRec;
@@ -1333,79 +1580,18 @@ begin
   end
   else
     FHomeDir:=IncludeTrailingPathDelimiter(FHomeDir);
+  FHomeDir:=IncludeTrailingPathDelimiter(AbsolutePath(FHomeDir));
   ForceDirectoriesUTF8(FHomeDir);
   FIPCFileName:=FHomeDir + 'ipc.txt';
+  FIPCLockFileName:=FHomeDir + 'ipc.lock';
   FRunFileName:=FHomeDir + 'run';
 
-  Ini:=TIniFileUtf8.Create(FHomeDir+ChangeFileExt(ExtractFileName(ParamStrUTF8(0)), '.ini'));
-  Ini.CacheUpdates:=True;
-
-  // Check for outdated IPC file
-  if FileExistsUTF8(FIPCFileName) then begin
-    h:=FileOpenUTF8(FIPCFileName, fmOpenRead or fmShareDenyNone);
-    if h <> feInvalidHandle then begin
-      i:=FileGetDate(h);
-      FileClose(h);
-      if (i > 0) and (Abs(Now - FileDateToDateTime(i)) > 1/MinsPerDay) then
-        DeleteFileUTF8(FIPCFileName);
-    end;
-  end;
-
-  for i:=1 to ParamCount do begin
-    s:=ParamStrUTF8(i);
-    if IsProtocolSupported(s) or FileExistsUTF8(s) then
-      AddTorrentFile(s);
-  end;
-
-  if FileExistsUTF8(FRunFileName) then begin
-    // Another process is running
-    h:=FileOpenUTF8(FRunFileName, fmOpenRead or fmShareDenyNone);
-    if FileRead(h, pid, SizeOf(pid)) = SizeOf(pid) then begin
-{$ifdef mswindows}
-      AllowSetForegroundWindow(pid);
-{$endif mswindows}
-    end;
-    FileClose(h);
-
-    if not FileExistsUTF8(FIPCFileName) then
-      FileClose(FileCreateUTF8(FIPCFileName));
-    for i:=1 to 50 do
-      if not FileExistsUTF8(FIPCFileName) then begin
-        // The running process works normally. Exit application.
-        Result:=False;
-        exit;
-      end
-      else
-        Sleep(200);
-    // The running process is not responding
-    DeleteFileUTF8(FRunFileName);
-    // Delete IPC file if it is empty
-    h:=FileOpenUTF8(FIPCFileName, fmOpenRead or fmShareDenyNone);
-    i:=FileSeek(h, 0, soFromEnd);
-    FileClose(h);
-    if i = 0 then
-      DeleteFileUTF8(FIPCFileName);
-  end;
-
-  // Create a new run file
-  h:=FileCreateUTF8(FRunFileName);
-  pid:=GetProcessID;
-  FileWrite(h, pid, SizeOf(pid));
-  FileClose(h);
-
-  LoadTranslation;
-
-  GetBiDi;
-
-  SizeNames[1]:=sByte;
-  SizeNames[2]:=sKByte;
-  SizeNames[3]:=sMByte;
-  SizeNames[4]:=sGByte;
-  SizeNames[5]:=sTByte;
-
-  IntfScale:=ReadIntfScale(100);
-
-  Result:=True;
+  Requests:='';
+  for i:=1 to ParamCount do
+    Requests:=Requests + TorrentRequest(ParamStrUTF8(i));
+  Result:=StartInstance(Requests);
+  if Result then
+    LoadSettings;
 end;
 
 function PriorityToStr(p: integer; var ImageIndex: integer): string;
@@ -2096,8 +2282,12 @@ begin
                   Ini.WriteInteger('StatusBarPanels',IntToStr(i),Statusbar.Panels[i].Width);
   end;
   {$IF LCL_FULLVERSION >= 1080000}
-  PageInfo.Options := PageInfo.Options + [nboDoChangeOnSetIndex]
+  PageInfo.Options := PageInfo.Options + [nboDoChangeOnSetIndex];
   {$ENDIF}
+  FIPCTimer:=TTimer.Create(Self);
+  FIPCTimer.Enabled:=False;
+  FIPCTimer.Interval:=TickTimer.Interval;
+  FIPCTimer.OnTimer:=@IPCTimerTimer;
 end;
 
 procedure TMainForm.FormDestroy(Sender: TObject);
@@ -2128,7 +2318,9 @@ begin
     MakeTranslationFile;
   end;
 
-  DeleteFileUTF8(FRunFileName);
+  TickTimer.Enabled:=False;
+  if FIPCTimer <> nil then
+    FIPCTimer.Enabled:=False;
   FPasswords.Free;
   FResolver.Free;
   FTrackers.Free;
@@ -3292,6 +3484,7 @@ end;
 
 procedure TMainForm.BeforeCloseApp;
 begin
+  FIPCTimer.Enabled:=False;
   if WindowState = wsNormal then begin
     Ini.WriteInteger('MainForm', 'Left', Left);
     Ini.WriteInteger('MainForm', 'Top', Top);
@@ -3652,7 +3845,8 @@ begin
     {$I-} //!use exceptions
 
     // Read ini now!
-    CheckAppParams ();
+    Ini.DiscardChanges;
+    LoadSettings;
     MessageDlg(sRestartRequired, mtInformation, [mbOk], 0);
   end;
 end;
@@ -4593,7 +4787,6 @@ end;
 
 procedure TMainForm.ApplicationPropertiesEndSession(Sender: TObject);
 begin
-  DeleteFileUTF8(FRunFileName);
   BeforeCloseApp;
 end;
 
@@ -5271,10 +5464,10 @@ begin
   TickTimer.Enabled:=False;
   try
     if not FStarted then begin
-      Application.ProcessMessages;
       FStarted:=True;
+      // Allow activation during the initial connection/password dialog.
+      FIPCTimer.Enabled:=True;
       acConnect.Execute;
-      Application.ProcessMessages;
       panTransfer.ChildSizing.Layout:=cclLeftToRightThenTopToBottom;
       panGeneralInfo.ChildSizing.Layout:=cclLeftToRightThenTopToBottom;
       panTransfer.ChildSizing.Layout:=cclNone;
@@ -5306,7 +5499,7 @@ begin
       end;
     end;
 
-    CheckAddTorrents;
+    FIPCReady:=True;
 
     if RpcObj.Connected then
       FReconnectTimeOut:=0
@@ -8514,44 +8707,78 @@ begin
   acRename.Visible:=RpcVersion >= 15;
 end;
 
+function TakeQueue(Ready: boolean; var Activate: boolean): RawByteString;
+var
+  h: System.THandle;
+  Busy, Empty: boolean;
+  Data: RawByteString;
+begin
+  Result:='';
+  if not FileExistsUTF8(FIPCFileName) then exit;
+  h:=OpenIPCFile(FIPCFileName, False, Busy);
+  if h = feInvalidHandle then exit;
+  try
+    // Older senders use an empty ipc.txt to activate the window.
+    Empty:=FileSeek(h, 0, soFromEnd) = 0;
+    if not Ready and not Empty then exit;
+    if not ReadQueue(h, Data) then exit;
+  finally
+    FileClose(h);
+  end;
+  if not DeleteFileUTF8(FIPCFileName) then exit;
+  Activate:=Activate or Empty;
+  Result:=Data;
+end;
+
+procedure TMainForm.IPCTimerTimer(Sender: TObject);
+var
+  h: System.THandle;
+  Data: RawByteString;
+  ShouldActivate, Ready: boolean;
+  sl: TStringList;
+begin
+  FIPCTimer.Enabled:=False;
+  try
+    ShouldActivate:=False;
+    Data:='';
+    Ready:=FIPCReady and (FAddingTorrent = 0) and (Application.ModalLevel = 0);
+    h:=LockIPC(0);
+    if h <> feInvalidHandle then
+    try
+      // A byte in ipc.lock requests foreground activation independently
+      // of any torrents waiting for a modal dialog to close.
+      if FileSeek(h, 0, soFromEnd) > 0 then
+        ShouldActivate:=FileTruncate(h, 0);
+      Data:=TakeQueue(Ready, ShouldActivate);
+    finally
+      FileClose(h);
+    end;
+    if Data <> '' then begin
+      sl:=TStringList.Create;
+      try
+        sl.Text:=Data;
+        FPendingTorrents.AddStrings(sl);
+      finally
+        sl.Free;
+      end;
+    end;
+    if ShouldActivate then begin
+      FKeepVisible:=True;
+      ShowApp;
+    end;
+    if Ready and not Application.Terminated then
+      CheckAddTorrents;
+  finally
+    FIPCTimer.Enabled:=not Application.Terminated;
+  end;
+end;
+
 procedure TMainForm.CheckAddTorrents;
 var
-  i: integer;
-  h: System.THandle;
   s: string;
-  sl: TStringList;
   WasHidden: boolean;
   IsWatchTorrent: boolean;
 begin
-  h:=FileOpenUTF8(FIPCFileName, fmOpenRead or fmShareDenyWrite);
-  if h <> System.THandle(-1) then begin
-    i:=FileSeek(h, 0, soFromEnd);
-    SetLength(s, i);
-    if i > 0 then begin
-      FileSeek(h, 0, soFromBeginning);
-      SetLength(s, FileRead(h, s[1], i));
-    end;
-    FileTruncate(h, 0);
-    FileClose(h);
-    LazFileUtils.DeleteFileUTF8(FIPCFileName);
-
-    if s = '' then begin
-      ShowApp;
-      exit;
-    end;
-
-    sl:=TStringList.Create;
-    try
-      sl.Text:=s;
-      FPendingTorrents.AddStrings(sl);
-    finally
-      sl.Free;
-    end;
-  end;
-
-  if FAddingTorrent <> 0 then
-    exit;
-
   if not FLinksFromClipboard then
     FPendingClipboardTorrents.Clear
   else if (FPendingClipboardTorrents.Count > 0) and
@@ -8563,8 +8790,9 @@ begin
   Inc(FAddingTorrent);
   try
     if FPendingTorrents.Count > 0 then begin
+      FKeepVisible:=False;
+      FIPCTimer.Enabled:=True;
       Application.ProcessMessages;
-      TickTimer.Enabled:=True;
       WasHidden:=not IsTaskbarButtonVisible;
       if WasHidden then
         Application.BringToFront
@@ -8579,7 +8807,7 @@ begin
             DoAddTorrent(s, IsWatchTorrent);
         end;
       finally
-        if WasHidden then
+        if WasHidden and not FKeepVisible then
           HideTaskbarButton;
       end;
     end;
@@ -8893,4 +9121,5 @@ finalization
     FreeAndNil(Ini);
   except
   end;
+  FinishInstance;
 end.
