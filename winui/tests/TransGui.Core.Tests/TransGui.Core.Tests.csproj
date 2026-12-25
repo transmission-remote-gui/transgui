@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.*" />
+    <PackageReference Include="MSTest.TestAdapter" Version="4.*" />
+    <PackageReference Include="MSTest.TestFramework" Version="4.*" />
+    <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
+    <ProjectReference Include="..\..\src\TransGui.Core\TransGui.Core.csproj" />
+    <ProjectReference Include="..\..\tools\MockDaemon\MockDaemon.csproj" />
+  </ItemGroup>
+</Project>

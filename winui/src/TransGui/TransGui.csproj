@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.22000.0</TargetPlatformMinVersion>
+    <RootNamespace>TransGui</RootNamespace>
+    <AssemblyName>TransGui</AssemblyName>
+    <Platforms>x64;ARM64</Platforms>
+    <Platform Condition="'$(Platform)' == '' or '$(Platform)' == 'AnyCPU'">x64</Platform>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-$(Platform.ToLowerInvariant())</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <!-- Unpackaged and self-contained Windows App SDK: the output folder can simply be copied. -->
+    <!-- Needed for publish to include the compiled XAML resources. -->
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <!-- Only relevant to trimming and AOT, which are not used. -->
+    <NoWarn>$(NoWarn);CsWinRT1032</NoWarn>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\transgui.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <ProjectReference Include="..\TransGui.Core\TransGui.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Resources shared with the original application. -->
+  <ItemGroup>
+    <Content Include="Assets\transgui.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\flags.zip" Link="Assets\flags.zip" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\lang\transgui.*" Exclude="..\..\..\lang\transgui.template" LinkBase="lang" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

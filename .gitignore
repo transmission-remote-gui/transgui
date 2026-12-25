@@ -52,3 +52,4 @@ Release/
 
 # transgui binary
 /transgui
+/.vs

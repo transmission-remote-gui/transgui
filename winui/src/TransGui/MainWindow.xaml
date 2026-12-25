@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="TransGui.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TransGui.Controls">
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+    <Grid x:Name="Root" AllowDrop="True" Background="Transparent" KeyboardAcceleratorPlacementMode="Hidden">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TitleBar x:Name="AppTitle" Title="Transmission Remote GUI">
+            <TitleBar.IconSource>
+                <ImageIconSource ImageSource="ms-appx:///Assets/transgui.ico" />
+            </TitleBar.IconSource>
+        </TitleBar>
+
+        <MenuBar x:Name="MainMenu" Grid.Row="1" />
+
+        <Grid x:Name="Toolbar" Grid.Row="2" Padding="8,2,8,4" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel x:Name="Tools" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Left" />
+            <AutoSuggestBox x:Name="Search" Grid.Column="1" Width="220" QueryIcon="Find" VerticalAlignment="Center" />
+        </Grid>
+
+        <Grid x:Name="Body" Grid.Row="3" Padding="8,0,8,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="FilterColumn" Width="180" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition />
+            </Grid.ColumnDefinitions>
+            <Border x:Name="FilterPane" CornerRadius="6" BorderThickness="1"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource LayerFillColorDefaultBrush}">
+                <ListView x:Name="Filters" SelectionMode="Single" Padding="0,4,0,4">
+                    <ListView.ItemContainerTransitions>
+                        <TransitionCollection />
+                    </ListView.ItemContainerTransitions>
+                </ListView>
+            </Border>
+            <Grid x:Name="Panes" Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition MinHeight="80" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition x:Name="InfoRow" Height="280" />
+                </Grid.RowDefinitions>
+                <Border CornerRadius="6" BorderThickness="1"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource LayerFillColorDefaultBrush}">
+                    <controls:TableView x:Name="Torrents" />
+                </Border>
+                <Border x:Name="InfoPane" Grid.Row="2" CornerRadius="6" BorderThickness="1"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource LayerFillColorDefaultBrush}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition />
+                        </Grid.RowDefinitions>
+                        <SelectorBar x:Name="InfoTabs" />
+                        <ProgressRing x:Name="DetailsBusy" Width="18" Height="18" Margin="0,0,14,0" IsActive="False" HorizontalAlignment="Right" />
+                        <Grid x:Name="InfoHost" Grid.Row="1" />
+                    </Grid>
+                </Border>
+            </Grid>
+            <Border x:Name="ConnectionPanel" Grid.ColumnSpan="3" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    MaxWidth="560" Padding="24" CornerRadius="8" BorderThickness="1"
+                    BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+                <StackPanel Spacing="10">
+                    <TextBlock x:Name="ConnectionTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock x:Name="ConnectionError" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                    <TextBlock x:Name="ConnectionCountdown" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <StackPanel x:Name="ConnectionButtons" Orientation="Horizontal" Spacing="8" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Grid x:Name="StatusBar" Grid.Row="4" Padding="8,2,8,4" ColumnSpacing="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <ProgressRing x:Name="Busy" Width="14" Height="14" IsActive="False" />
+                <HyperlinkButton x:Name="StatusInfo" Padding="6,2,6,2" />
+            </StackPanel>
+            <StackPanel x:Name="StatusPanels" Grid.Column="1" Orientation="Horizontal" Spacing="4" />
+        </Grid>
+    </Grid>
+</Window>
