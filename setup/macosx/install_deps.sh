@@ -8,16 +8,15 @@ fpc_ver="3.2.2"
 fpc="fpc-${fpc_ver}.intelarm64-macosx"
 lazarus="Lazarus-${lazarus_ver}-0-x86_64-macosx"
 sourceforge_base="https://downloads.sourceforge.net/project/lazarus/Lazarus%20macOS%20x86-64/Lazarus%20${lazarus_ver}"
+fpc_url="https://downloads.freepascal.org/fpc/dist/${fpc_ver}/i386-macosx/${fpc}.dmg"
+fpc_sha256="05d4510c8c887e3c68de20272abf62171aa5b2ef1eba6bce25e4c0bc41ba8b7d"
+lazarus_sha256="4b20da8d1771749ae7059f1e1e369baaae7d69134184a5deb23a6263c7984355"
 download_attempts=3
-download_timeout="${download_timeout:-600}"
+download_timeout="${download_timeout:-1200}"
 download_backoff=5
 fpc_mount=""
 fpc_mounted=0
 fpc_downloaded=0
-
-if [ -n "${sourceforge_mirror-}" ]; then
-  mirror_string="&use_mirror=${sourceforge_mirror}"
-fi
 
 detach_disk_image() {
   detach_device=$1
@@ -54,18 +53,32 @@ cleanup_downloads() {
 trap cleanup_downloads EXIT
 trap 'exit 1' HUP INT TERM
 
-download_url() {
-  download_url_value="$1"
-  download_destination="$2"
-  partial="${download_destination}.part"
+download_package() {
+  package="$1"
+  destination="$2"
+  expected_sha256="$3"
+  primary_url="${4-}"
+  partial="${destination}.part"
   attempt=1
 
   while [ "$attempt" -le "$download_attempts" ]; do
+    if [ -n "$primary_url" ]; then
+      url="$primary_url"
+      primary_url=""
+    else
+      url="${sourceforge_base}/${package}?r=&ts=$(date +%s)"
+      if [ -n "${sourceforge_mirror-}" ] && [ "$attempt" -lt "$download_attempts" ]; then
+        url="${url}&use_mirror=${sourceforge_mirror}"
+      fi
+    fi
+
     rm -f "$partial"
     if curl --fail --location \
       --connect-timeout 30 --max-time "$download_timeout" \
-      --output "$partial" "$download_url_value"; then
-      mv "$partial" "$download_destination" || return 1
+      --speed-limit 1024 --speed-time 60 \
+      --output "$partial" "$url" &&
+      printf '%s  %s\n' "$expected_sha256" "$partial" | shasum -a 256 -c -; then
+      mv "$partial" "$destination" || return 1
       return 0
     fi
 
@@ -77,28 +90,9 @@ download_url() {
     attempt=$((attempt + 1))
   done
 
-  echo "Download failed after $download_attempts attempts: $download_url_value" >&2
+  echo "Download failed after $download_attempts attempts: $package" >&2
   rm -f "$partial"
   return 1
-}
-
-download_package() {
-  package="$1"
-  destination="$2"
-  package_url="${sourceforge_base}/${package}?r=&ts=$(date +%s)"
-
-  rm -f "${destination}.part"
-
-  if [ -n "${mirror_string-}" ]; then
-    if download_url "${package_url}${mirror_string}" "$destination"; then
-      return 0
-    fi
-
-    echo "Preferred SourceForge mirror failed; retrying automatic selection" >&2
-    rm -f "${destination}.part"
-  fi
-
-  download_url "$package_url" "$destination"
 }
 
 ppcx64_target="/usr/local/lib/fpc/${fpc_ver}/ppcx64"
@@ -134,7 +128,7 @@ if [ ! -x "$fpc_bin" ] || [ "$("$fpc_bin" -iV)" != "$fpc_ver" ] || [ ! -x "$ppcx
   if [ -e "$ppcx64_link" ] && [ ! -L "$ppcx64_link" ]; then
     validate_ppcx64_link
   fi
-  download_package "$fpc.dmg" "fpc.dmg"
+  download_package "$fpc.dmg" "fpc.dmg" "$fpc_sha256" "$fpc_url"
   fpc_downloaded=1
   fpc_mount="$(mktemp -d "${TMPDIR:-/tmp}/transgui-fpc.XXXXXX")"
   hdiutil attach -nobrowse -readonly -mountpoint "$fpc_mount" "fpc.dmg"
@@ -166,7 +160,7 @@ fi
 validate_ppcx64_link
 
 if [ ! -x "$lazbuild_target" ] || [ "$("$lazbuild_target" -v)" != "$lazarus_ver" ]; then
-  download_package "$lazarus.pkg" "lazarus.pkg"
+  download_package "$lazarus.pkg" "lazarus.pkg" "$lazarus_sha256"
   sudo installer -pkg "lazarus.pkg" -target /
   rm "lazarus.pkg"
 fi
