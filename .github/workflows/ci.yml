@@ -260,7 +260,18 @@ jobs:
           set -euo pipefail
           echo "PROG_VER=$(head -n 1 VERSION.txt)" >> "$GITHUB_ENV"
 
+      - name: Cache FPC and Lazarus installers
+        uses: actions/cache@v6
+        continue-on-error: true
+        with:
+          path: |
+            setup/macosx/fpc.dmg
+            setup/macosx/lazarus.pkg
+          key: macos-installers-${{ hashFiles('setup/macosx/install_deps.sh') }}
+
       - name: Install dependencies
+        env:
+          keep_installers: '1'
         run: |
           set -euo pipefail
           cd setup/macosx

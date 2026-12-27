@@ -14,6 +14,7 @@ lazarus_sha256="4b20da8d1771749ae7059f1e1e369baaae7d69134184a5deb23a6263c7984355
 download_attempts=3
 download_timeout="${download_timeout:-1200}"
 download_backoff=5
+keep_installers="${keep_installers:-0}"
 fpc_mount=""
 fpc_mounted=0
 fpc_downloaded=0
@@ -44,7 +45,7 @@ cleanup_downloads() {
   if [ "$fpc_mounted" -eq 0 ] && [ -n "$fpc_mount" ]; then
     rmdir "$fpc_mount" > /dev/null 2>&1 || true
   fi
-  if [ "$fpc_mounted" -eq 0 ] && [ "$fpc_downloaded" -eq 1 ]; then
+  if [ "$fpc_mounted" -eq 0 ] && [ "$fpc_downloaded" -eq 1 ] && [ "$keep_installers" != 1 ]; then
     rm -f "fpc.dmg" || true
   fi
   rm -f "fpc.dmg.part" "lazarus.pkg.part" || true
@@ -53,6 +54,11 @@ cleanup_downloads() {
 trap cleanup_downloads EXIT
 trap 'exit 1' HUP INT TERM
 
+verify_package() {
+  [ -f "$2" ] && [ ! -L "$2" ] &&
+    printf '%s  %s\n' "$1" "$2" | shasum -a 256 -c -
+}
+
 download_package() {
   package="$1"
   destination="$2"
@@ -60,6 +66,11 @@ download_package() {
   primary_url="${4-}"
   partial="${destination}.part"
   attempt=1
+
+  if verify_package "$expected_sha256" "$destination"; then
+    return 0
+  fi
+  rm -f "$destination"
 
   while [ "$attempt" -le "$download_attempts" ]; do
     if [ -n "$primary_url" ]; then
@@ -77,7 +88,7 @@ download_package() {
       --connect-timeout 30 --max-time "$download_timeout" \
       --speed-limit 1024 --speed-time 60 \
       --output "$partial" "$url" &&
-      printf '%s  %s\n' "$expected_sha256" "$partial" | shasum -a 256 -c -; then
+      verify_package "$expected_sha256" "$partial"; then
       mv "$partial" "$destination" || return 1
       return 0
     fi
@@ -162,7 +173,9 @@ validate_ppcx64_link
 if [ ! -x "$lazbuild_target" ] || [ "$("$lazbuild_target" -v)" != "$lazarus_ver" ]; then
   download_package "$lazarus.pkg" "lazarus.pkg" "$lazarus_sha256"
   sudo installer -pkg "lazarus.pkg" -target /
-  rm "lazarus.pkg"
+  if [ "$keep_installers" != 1 ]; then
+    rm "lazarus.pkg"
+  fi
 fi
 
 if [ ! -x "$lazbuild_target" ]; then
