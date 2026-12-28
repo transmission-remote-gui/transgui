@@ -107,7 +107,7 @@ The current disk image contains an x86_64 application. On Apple Silicon, you nee
 
 - Homebrew on Intel Macs: `brew install openssl@3`
 - Apple Silicon with Intel Homebrew installed under `/usr/local`: `arch -x86_64 /usr/local/bin/brew install openssl@3`
-- MacPorts: `sudo port install openssl3` on Intel or `sudo port install openssl3 +universal` on Apple Silicon.
+- MacPorts: `sudo port install openssl3` on Intel or `sudo port install openssl3 +universal` on Apple Silicon. For HTTPS RPC, install the default CA bundle with `sudo port install curl-ca-bundle` if it is missing.
 
 Automatic discovery checks only the standard Homebrew prefixes (`/usr/local` and `/opt/homebrew`) and the standard MacPorts prefix (`/opt/local`). If loading fails, the error lists only the first pair tried, so MacPorts users may see Homebrew paths.
 
