@@ -66,11 +66,13 @@ type
 
   TIniFileUtf8 = class(TIniFile)
   private
+    FDiscardChanges: boolean;
     FStream: TFileStreamUTF8;
     FFileName: string;
   public
     constructor Create(const AFileName: string; AEscapeLineFeeds : Boolean = False); override;
     destructor Destroy; override;
+    procedure DiscardChanges;
     procedure UpdateFile; override;
     function getFileName() : string;
   end;
@@ -360,10 +362,17 @@ begin
   FStream.Free;
 end;
 
+procedure TIniFileUtf8.DiscardChanges;
+begin
+  // TIniFile.Destroy otherwise flushes the pre-import cache.
+  FDiscardChanges:=True;
+end;
+
 procedure TIniFileUtf8.UpdateFile;
 var
   h: THANDLE;
 begin
+  if FDiscardChanges then exit;
   if FileExistsUTF8(FFileName) then
     h:=FileOpenUTF8(FFileName, fmOpenWrite or fmShareDenyWrite)
   else

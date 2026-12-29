@@ -53,7 +53,10 @@ uses
 begin
 //Application.Scaled:=True; //travis doesnt compile
 
-  if not CheckAppParams then exit;
+  if not CheckAppParams then begin
+    ShowStartupError;
+    exit;
+  end;
 
   Application.Initialize;
   Application.CreateForm(TMainForm, MainForm);
