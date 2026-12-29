@@ -79,19 +79,19 @@ begin
   seen_fields:=TStringList.Create;
   try
     seen_fields.CaseSensitive:=True;
-    seen_fields.Sorted:=True;
-    seen_fields.Duplicates:=dupIgnore;
     for j:=0 to fields.Count - 1 do begin
       if fields.Items[j].JSONType <> jtString then begin
         reply.Free;
         exit;
       end;
-      if seen_fields.IndexOf(fields.Items[j].AsString) >= 0 then begin
+      seen_fields.Add(fields.Items[j].AsString);
+    end;
+    seen_fields.Sort;
+    for j:=1 to seen_fields.Count - 1 do
+      if seen_fields[j] = seen_fields[j - 1] then begin
         reply.Free;
         exit;
       end;
-      seen_fields.Add(fields.Items[j].AsString);
-    end;
   finally
     seen_fields.Free;
   end;
