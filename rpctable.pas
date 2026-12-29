@@ -37,6 +37,9 @@ interface
 uses
   Classes, fpjson;
 
+const
+  MaxHeaderFields = 256;
+
 function TranslateTableToObjects(reply: TJSONObject) : TJSONObject;
 
 implementation
@@ -69,6 +72,10 @@ begin
     exit;
   end;
   fields:=rows.Arrays[0];
+  if fields.Count > MaxHeaderFields then begin
+    reply.Free;
+    exit;
+  end;
   seen_fields:=TStringList.Create;
   try
     seen_fields.CaseSensitive:=True;

@@ -25,12 +25,13 @@ type
     procedure TestLongDataRow;
     procedure TestDuplicateHeaderField;
     procedure TestCaseDistinctHeaderFields;
+    procedure TestTooManyHeaderFields;
   end;
 
 implementation
 
 uses
-  jsonparser;
+  jsonparser, SysUtils;
 
 function TRpcTableTests.ConvertFrom(const AJSON: string): TJSONObject;
 begin
@@ -145,6 +146,23 @@ var
   reply: TJSONObject;
 begin
   reply:=ConvertFrom('{"torrents": [["id", "id"], [1, 2]]}');
+  AssertNull(TranslateTableToObjects(reply));
+end;
+
+procedure TRpcTableTests.TestTooManyHeaderFields;
+var
+  reply: TJSONObject;
+  json: string;
+  i: integer;
+begin
+  json:='{"torrents": [['];
+  for i:=0 to MaxHeaderFields do begin
+    if i > 0 then
+      json:=json + ', ';
+    json:=json + '"f' + IntToStr(i) + '"';
+  end;
+  json:=json + ']]}';
+  reply:=ConvertFrom(json);
   AssertNull(TranslateTableToObjects(reply));
 end;
 
