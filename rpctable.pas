@@ -35,7 +35,7 @@ unit rpctable;
 interface
 
 uses
-  fpjson;
+  Classes, fpjson;
 
 function TranslateTableToObjects(reply: TJSONObject) : TJSONObject;
 
@@ -46,6 +46,7 @@ var
   torrents_data : TJSONData;
   rows, fields, array_tor, out_torrents : TJSONArray;
   object_tor : TJSONObject;
+  seen_fields : TStringList;
   row_added : boolean;
   i, j : integer;
 begin
@@ -68,17 +69,25 @@ begin
     exit;
   end;
   fields:=rows.Arrays[0];
-  for j:=0 to fields.Count - 1 do
-    if fields.Items[j].JSONType <> jtString then begin
-      reply.Free;
-      exit;
-    end;
-  for i:=0 to fields.Count - 1 do
-    for j:=i + 1 to fields.Count - 1 do
-      if fields.Items[i].AsString = fields.Items[j].AsString then begin
+  seen_fields:=TStringList.Create;
+  try
+    seen_fields.CaseSensitive:=True;
+    seen_fields.Sorted:=True;
+    seen_fields.Duplicates:=dupIgnore;
+    for j:=0 to fields.Count - 1 do begin
+      if fields.Items[j].JSONType <> jtString then begin
         reply.Free;
         exit;
       end;
+      if seen_fields.IndexOf(fields.Items[j].AsString) >= 0 then begin
+        reply.Free;
+        exit;
+      end;
+      seen_fields.Add(fields.Items[j].AsString);
+    end;
+  finally
+    seen_fields.Free;
+  end;
   out_torrents:=TJSONArray.Create;
   try
     try

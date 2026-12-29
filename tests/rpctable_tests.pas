@@ -24,6 +24,7 @@ type
     procedure TestShortDataRow;
     procedure TestLongDataRow;
     procedure TestDuplicateHeaderField;
+    procedure TestCaseDistinctHeaderFields;
   end;
 
 implementation
@@ -145,6 +146,24 @@ var
 begin
   reply:=ConvertFrom('{"torrents": [["id", "id"], [1, 2]]}');
   AssertNull(TranslateTableToObjects(reply));
+end;
+
+procedure TRpcTableTests.TestCaseDistinctHeaderFields;
+var
+  reply, out_reply: TJSONObject;
+  torrents: TJSONArray;
+begin
+  reply:=ConvertFrom('{"torrents": [["id", "ID"], [1, 2]]}');
+  out_reply:=TranslateTableToObjects(reply);
+  try
+    AssertNotNull(out_reply);
+    torrents:=out_reply.Arrays['torrents'];
+    AssertEquals(1, torrents.Count);
+    AssertEquals(1, torrents.Objects[0].Integers['id']);
+    AssertEquals(2, torrents.Objects[0].Integers['ID']);
+  finally
+    out_reply.Free;
+  end;
 end;
 
 initialization
