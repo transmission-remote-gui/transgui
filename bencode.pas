@@ -128,7 +128,8 @@ constructor TBEncoded.Create(Stream: TStream);
           InvalidInput;
         lngth:=StrToInt(Buffer);
         SetLength(Result, lngth);
-        Stream.ReadBuffer(Result[1], lngth);
+        if lngth > 0 then
+          Stream.ReadBuffer(Result[1], lngth);
         Break;
       end
       else

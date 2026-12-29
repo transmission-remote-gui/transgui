@@ -304,7 +304,40 @@ begin
   DoDataChanged;
 end;
 
+function CompareIntegers(const v1, v2: variant): integer;
+begin
+  if (VarType(v1) = varQWord) and (VarType(v2) = varQWord) then
+    Result:=CompareValue(QWord(v1), QWord(v2))
+  else if (VarType(v1) = varQWord) and (QWord(v1) > High(Int64)) then
+    Result:=1
+  else if (VarType(v2) = varQWord) and (QWord(v2) > High(Int64)) then
+    Result:=-1
+  else
+    Result:=CompareValue(Int64(v1), Int64(v2));
+end;
+
+function CompareIntegerToFloat(const v: variant; f: double): integer;
+const
+  SignedLimit = QWord(1) shl 63;
+begin
+  // Keep the integer exact and only truncate within the Int64 range.
+  if f < Low(Int64) then
+    Result:=1
+  else if f >= 2.0 * SignedLimit then
+    Result:=-1
+  else if f >= SignedLimit then
+    Result:=CompareIntegers(v, SignedLimit + QWord(Trunc(f - SignedLimit)))
+  else begin
+    Result:=CompareIntegers(v, Trunc(f));
+    if Result = 0 then
+      Result:=-Sign(Frac(f));
+  end;
+end;
+
 function CompareVariants(const v1, v2: variant): integer;
+const
+  IntegerTypes = [varInteger,varsmallint,varshortint,varbyte,varword,varlongword,varint64,varqword];
+  FloatTypes = [varDouble,varSingle,varDate];
 var
   v1e, v2e: boolean;
 begin
@@ -318,15 +351,20 @@ begin
   else
   if not v1e and v2e then
     Result:=1
-  else
-    case VarType(v1) of
-    varInteger,varsmallint,varshortint,varbyte,varword,varlongword,varint64,varqword:
-      Result:=Int64(v1) - Int64(v2);
-    varDouble,varSingle,varDate:
-      Result:=Sign(double(v1) - double(v2));
+  else if VarType(v1) in IntegerTypes then begin
+    if VarType(v2) in FloatTypes then
+      Result:=CompareIntegerToFloat(v1, double(v2))
     else
-      Result:=AnsiCompareText(v1, v2);
-    end;
+      Result:=CompareIntegers(v1, v2);
+  end
+  else if VarType(v1) in FloatTypes then begin
+    if VarType(v2) in IntegerTypes then
+      Result:=-CompareIntegerToFloat(v2, double(v1))
+    else
+      Result:=Sign(double(v1) - double(v2));
+  end
+  else
+    Result:=AnsiCompareText(v1, v2);
 end;
 
 var

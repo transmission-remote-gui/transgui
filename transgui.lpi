@@ -205,6 +205,10 @@
       </SyntaxOptions>
     </Parsing>
     <CodeGeneration>
+      <Checks>
+        <IOChecks Value="True"/>
+        <RangeChecks Value="True"/>
+      </Checks>
       <SmallerCode Value="True"/>
     </CodeGeneration>
     <Other>
