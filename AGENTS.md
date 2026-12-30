@@ -40,7 +40,7 @@ The app stores settings with `TIniFileUtf8` to preserve UTF-8 paths and values. 
 
 ## Testing & Verification
 
-There is no automated Pascal unit-test suite. Validate code changes with the smallest relevant build or check for the touched area, and manually exercise affected UI, localization, configuration, or RPC flows when behavior changes. For packaging changes, use the matching platform script when feasible and verify the produced artifact. If a check is skipped, record why.
+For copy-magnet and clipboard changes, run the focused Pascal and Python checks in `tests/README.md`. Validate code changes with the smallest relevant build or check for the touched area, and manually exercise affected UI, localization, configuration, or RPC flows when behavior changes. For packaging changes, use the matching platform script when feasible and verify the produced artifact. If a check is skipped, record why.
 
 ## Commit & Pull Request Guidelines
 
