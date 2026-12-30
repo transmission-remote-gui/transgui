@@ -701,6 +701,12 @@ type
     FAddingTorrent: integer;
     FPendingTorrents: TStringList;
     FPendingClipboardTorrents: TStringList;
+    FClipboardStateUnconfirmed: boolean;
+    FUnconfirmedClipboardText: string;
+    FClipboardWriteInProgress: boolean;
+    FClipboardWriteText: string;
+    FClipboardWritePreviousLink: string;
+    FClipboardWriteBaseline: string;
     FLinksFromClipboard: boolean;
     FCheckingClipboardLink: boolean;
     FLastClipboardLink: string;
@@ -5165,6 +5171,22 @@ var
   TorrentIds: Variant;
   Magnets: TStringList;
   MagnetLink: TJSONString;
+  ClipboardText, PreviousClipboardLink, RetryBaseline, ActualClipboardText: string;
+
+  function TryReadForCopy: Boolean;
+  var
+    WasChecking: Boolean;
+  begin
+    // Clipboard reads can dispatch activation events before the marker is settled.
+    WasChecking:=FCheckingClipboardLink;
+    FCheckingClipboardLink:=True;
+    try
+      Result:=TryReadClipboardText(ActualClipboardText);
+    finally
+      FCheckingClipboardLink:=WasChecking;
+    end;
+  end;
+
 begin
   TorrentIds:=GetSelectedTorrents;
   if VarIsEmpty(TorrentIds) then
@@ -5211,8 +5233,68 @@ begin
         end;
         Magnets.add(MagnetLink.AsString);
       end;
-    FLastClipboardLink := Magnets.Text;   // To Avoid TransGUI detect again this existing links
-    Clipboard.AsText := Magnets.Text;
+    ClipboardText:=Magnets.Text;
+    // A retry can expose transient text before callbacks see the resident value.
+    if FClipboardStateUnconfirmed and TryReadForCopy then begin
+      FLastClipboardLink:=ActualClipboardText;
+      FClipboardStateUnconfirmed:=False;
+      FUnconfirmedClipboardText:='';
+    end;
+    PreviousClipboardLink:=FLastClipboardLink;
+    FClipboardWriteInProgress:=True;
+    FClipboardWriteText:=ClipboardText;
+    FClipboardWritePreviousLink:=PreviousClipboardLink;
+    FClipboardWriteBaseline:=PreviousClipboardLink;
+    // Suppress detection of our own links during the clipboard write.
+    FLastClipboardLink:=ClipboardText;
+    try
+      try
+        Clipboard.AsText:=ClipboardText;
+      finally
+        RetryBaseline:=FClipboardWriteBaseline;
+        FClipboardWriteInProgress:=False;
+        FClipboardWriteText:='';
+        FClipboardWritePreviousLink:='';
+        FClipboardWriteBaseline:='';
+      end;
+      // Reconcile only when a clipboard callback changed the marker while the
+      // setter ran. The current clipboard decides whether our write is still
+      // authoritative; otherwise keep the callback marker for normal handling.
+      FUnconfirmedClipboardText:='';
+      if FLastClipboardLink <> ClipboardText then begin
+        if TryReadForCopy then begin
+          if ActualClipboardText = ClipboardText then
+            FLastClipboardLink:=ClipboardText;
+          FClipboardStateUnconfirmed:=False;
+        end
+        else begin
+          FClipboardStateUnconfirmed:=True;
+          FUnconfirmedClipboardText:=ClipboardText;
+        end;
+      end
+      else
+        FClipboardStateUnconfirmed:=False;
+    except
+      if TryReadForCopy then begin
+        if FClipboardStateUnconfirmed or
+           (ActualClipboardText = ClipboardText) or
+           (ActualClipboardText = PreviousClipboardLink) or
+           (ActualClipboardText = RetryBaseline) or
+           ((FUnconfirmedClipboardText <> '') and (ActualClipboardText = FUnconfirmedClipboardText)) then
+          FLastClipboardLink:=ActualClipboardText
+        else if FLastClipboardLink = ClipboardText then
+          FLastClipboardLink:=PreviousClipboardLink;
+        FClipboardStateUnconfirmed:=False;
+        FUnconfirmedClipboardText:='';
+      end
+      else begin
+        if FLastClipboardLink = ClipboardText then
+          FLastClipboardLink:=PreviousClipboardLink;
+        FClipboardStateUnconfirmed:=True;
+        FUnconfirmedClipboardText:=ClipboardText;
+      end;
+      raise;
+    end;
   finally
     req.Free;
     requestArgs.Free;
@@ -8604,6 +8686,23 @@ begin
   try
     try
       if not TryReadClipboardText(ClipboardText) then
+        exit;
+      if FClipboardStateUnconfirmed then begin
+        // Even a suppressed read resolves uncertainty from an earlier write.
+        // The first read can be transient. Keep the pre-write marker too.
+        if FClipboardWriteInProgress then
+          FClipboardWriteBaseline:=ClipboardText
+        else
+          FUnconfirmedClipboardText:='';
+        FClipboardStateUnconfirmed:=False;
+        FLastClipboardLink:=ClipboardText;
+        exit;
+      end;
+      if FClipboardWriteInProgress and
+         ((ClipboardText = FClipboardWriteText) or
+          (ClipboardText = FClipboardWritePreviousLink) or
+          (ClipboardText = FClipboardWriteBaseline) or
+          ((FUnconfirmedClipboardText <> '') and (ClipboardText = FUnconfirmedClipboardText))) then
         exit;
       if ClipboardText = FLastClipboardLink then
         exit;
